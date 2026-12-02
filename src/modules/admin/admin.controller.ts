@@ -10,6 +10,7 @@ import { issuePermanentId } from "../payments/permanentId.service.js";
 import { COACH_OFFICE_ROLES, DISTRICT_SCOPED_OFFICE_ROLES, findOfficeHolder, findOfficial } from "../../helpers/official.helper.js";
 import { sendNotificationToUser } from "../../socket/socket.js";
 import { findContactConflicts } from "../../helpers/contactConflict.helper.js";
+import { startCredentialsJob } from "../onboarding/importedCredentials.service.js";
 
 const ZONE_OFFICER_ROLES = ["ZONE_PRESIDENT", "ZONE_SECRETARY"];
 
@@ -1454,7 +1455,8 @@ export const importStudentsExcel = async (req: Request, res: Response) => {
 
     fs.unlinkSync(file.path); // Clean up the temp uploaded file
 
-    const dummyPasswordHash = await bcrypt.hash("Welcome@123", 10);
+    // Unguessable until each player's own password is emailed (see importedCredentials.service).
+    const dummyPasswordHash = await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 10);
     let successCount = 0;
     let failedCount = 0;
     const errors: any[] = [];
@@ -1642,10 +1644,12 @@ export const importStudentsExcel = async (req: Request, res: Response) => {
         const tempId = customTempId ? String(customTempId).trim() : `STU${seq}`;
         const permanentId = customPermId ? String(customPermId).trim() : null;
 
-        // Insert Student; an approved row without an ID in the sheet gets the next district ID (CBE-STU-A001)
+        // Insert Student. Imported players complete their profile and pay the membership fee before
+        // using the dashboard; their Player ID is issued when they pay (unless the sheet gave one).
         await prisma.$transaction(async (tx) => {
-          const created = await tx.student.create({
+          await tx.student.create({
             data: {
+              isImported: true,
               tempId,
               permanentId,
               fullName: String(fullName).trim(),
@@ -1670,7 +1674,7 @@ export const importStudentsExcel = async (req: Request, res: Response) => {
               password: dummyPasswordHash,
               mustChangePassword: true,
               status,
-              isPaid: status === "APPROVED",
+              isPaid: false,
               districtId: districtDb.id,
               talukId: talukDb.id,
               weight,
@@ -1678,7 +1682,6 @@ export const importStudentsExcel = async (req: Request, res: Response) => {
               coachId,
             },
           });
-          if (!permanentId && status === "APPROVED") await issuePermanentId(tx, "PLAYER", created.id, "ADMIN_CREATED");
         });
 
         successCount++;
@@ -1688,12 +1691,16 @@ export const importStudentsExcel = async (req: Request, res: Response) => {
       }
     }
 
+    // Each new player gets their own username and password by email, in the background.
+    if (successCount > 0) startCredentialsJob();
+
     return res.json({
-      message: "Excel import process complete.",
+      message: successCount > 0
+        ? "Excel import process complete. Each imported player is being emailed their own username and password."
+        : "Excel import process complete.",
       successCount,
       failedCount,
       errors,
-      defaultPassword: successCount > 0 ? "Welcome@123" : undefined
     });
 
   } catch (error: any) {

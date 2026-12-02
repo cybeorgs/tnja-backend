@@ -183,12 +183,31 @@ export async function getDigilockerSessionStatus(sessionId: string): Promise<Dig
   return String(json?.data?.status || "created").toLowerCase() as DigilockerSessionStatus;
 }
 
+/** The address printed on the Aadhaar (UIDAI's Poa element); any part may be missing. */
+export interface AadhaarAddress {
+  house: string | null;
+  street: string | null;
+  landmark: string | null;
+  locality: string | null;
+  /** Village / town / city */
+  vtc: string | null;
+  postOffice: string | null;
+  subDistrict: string | null;
+  district: string | null;
+  state: string | null;
+  pincode: string | null;
+}
+
 export interface AadhaarKycDetails {
   maskedAadhaar: string | null;
   name: string | null;
   gender: string | null;
   dateOfBirth: string | null;
+  address: AadhaarAddress | null;
 }
+
+const decodeXmlEntities = (v: string | null) =>
+  v == null ? null : v.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 function xmlAttr(xml: string, tag: string, attr: string): string | null {
   const element = xml.match(new RegExp(`<${tag}\\b[^>]*>`))?.[0];
@@ -229,11 +248,17 @@ export async function fetchDigilockerAadhaar(sessionId: string): Promise<Aadhaar
     throw new SandboxError("Could not read your Aadhaar from DigiLocker. Please try again.", 502);
   }
 
+  const poa = (attr: string) => decodeXmlEntities(xmlAttr(xml, "Poa", attr))?.trim() || null;
+  const address: AadhaarAddress = {
+    house: poa("house"), street: poa("street"), landmark: poa("lm"), locality: poa("loc"), vtc: poa("vtc"),
+    postOffice: poa("po"), subDistrict: poa("subdist"), district: poa("dist"), state: poa("state"), pincode: poa("pc"),
+  };
   return {
     maskedAadhaar: xmlAttr(xml, "UidData", "uid"),
-    name: xmlAttr(xml, "Poi", "name"),
+    name: decodeXmlEntities(xmlAttr(xml, "Poi", "name")),
     gender: xmlAttr(xml, "Poi", "gender"),
     dateOfBirth: xmlAttr(xml, "Poi", "dob"),
+    address: Object.values(address).some(Boolean) ? address : null,
   };
 }
 

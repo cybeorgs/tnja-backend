@@ -1074,3 +1074,66 @@ export async function sendCertificateEmail(opts: {
     attachments: [{ filename: opts.filename, content: opts.pdf, contentType: "application/pdf" }],
   });
 }
+
+/**
+ * Login credentials for a player whose details were imported by TNJA (not self-registered).
+ * They log in, review and complete their details, verify Aadhaar, then pay the membership fee.
+ */
+export async function sendImportedCredentialsEmail(opts: {
+  toEmail: string;
+  toName: string;
+  username: string;
+  password: string;
+}) {
+  const name = escapeHtml(opts.toName);
+  const username = escapeHtml(opts.username);
+  const password = escapeHtml(opts.password);
+  const frontend = (process.env.FRONTEND_URL || "").replace(/\/+$/, "");
+  const loginUrl = frontend ? `${frontend}/login` : "";
+  const row = (label: string, value: string, first = false) =>
+    `<tr><td style="padding:12px 16px;font-weight:bold;color:#9a3412;width:40%;${first ? "" : "border-top:1px solid #fed7aa;"}">${label}</td>` +
+    `<td style="padding:12px 16px;font-family:Consolas,Menlo,monospace;font-size:15px;${first ? "" : "border-top:1px solid #fed7aa;"}"><strong>${value}</strong></td></tr>`;
+  const step = (n: number, text: string) =>
+    `<tr><td style="padding:6px 12px 6px 0;vertical-align:top;"><span style="display:inline-block;width:24px;height:24px;line-height:24px;border-radius:12px;background:#FF7400;color:#fff;text-align:center;font-size:13px;font-weight:bold;">${n}</span></td><td style="padding:6px 0;line-height:1.6;">${text}</td></tr>`;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"/></head>
+<body style="margin:0;font-family:Arial,Helvetica,sans-serif;background:#f1f5f9;color:#334155;">
+  <div style="padding:32px 16px;">
+    <div style="max-width:600px;margin:auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+      <div style="background:#FF7400;padding:28px 32px;text-align:center;">
+        <h1 style="color:#ffffff;margin:0;font-size:20px;letter-spacing:0.5px;">Tamil Nadu Judo Association</h1>
+        <p style="color:#ffedd5;margin:6px 0 0;font-size:13px;">Your TNJA player account</p>
+      </div>
+      <div style="padding:28px 32px;">
+        <p style="margin-top:0;">Dear <strong>${name}</strong>,</p>
+        <p style="line-height:1.7;">Your details have been added to the TNJA portal by your club or the association. Use the login below to see the details we hold for you and complete your registration.</p>
+        <table style="width:100%;border-collapse:collapse;background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;margin:20px 0;">
+          ${row("Username", username, true)}
+          ${row("Password", password)}
+        </table>
+        ${loginUrl ? `<p style="text-align:center;margin:24px 0;"><a href="${loginUrl}" style="display:inline-block;background:#FF7400;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 28px;border-radius:10px;">Log in to TNJA</a></p>` : ""}
+        <p style="font-weight:bold;color:#0f172a;margin-bottom:8px;">After you log in</p>
+        <table style="border-collapse:collapse;">
+          ${step(1, "Check the details we have for you and fill in anything missing.")}
+          ${step(2, "Verify your mobile number with the OTP we send by SMS, and your Aadhaar through DigiLocker.")}
+          ${step(3, "Pay the membership fee to activate your account and open your dashboard.")}
+        </table>
+        <p style="background:#fef9c3;border:1px solid #fde68a;border-radius:8px;padding:12px 16px;color:#92400e;font-size:13px;margin-top:20px;">Keep this password private. You can change it from Settings after you log in.</p>
+        <p>Regards,<br/><strong>TNJA Admin Team</strong></p>
+      </div>
+      <div style="background:#f8fafc;padding:16px 32px;text-align:center;border-top:1px solid #e2e8f0;color:#94a3b8;font-size:12px;">
+        © ${new Date().getFullYear()} Tamil Nadu Judo Association. This is an automated email; please do not reply.
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  await sendMail({
+    to: `"${opts.toName.replace(/"/g, "")}" <${opts.toEmail}>`,
+    subject: "Your TNJA login — complete your registration",
+    html,
+  });
+}

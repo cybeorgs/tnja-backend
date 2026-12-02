@@ -21,6 +21,10 @@ export const getPublicCoaches = async (req: Request, res: Response) => {
         mobileNumber: true,
         districtId: true,
         talukId: true,
+        // Coach IDs let a registering player find their coach by ID
+        tempId: true,
+        permanentId: true,
+        district: { select: { name: true } },
       },
       orderBy: { fullName: "asc" }
     });

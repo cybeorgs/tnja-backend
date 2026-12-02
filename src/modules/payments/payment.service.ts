@@ -3,7 +3,7 @@ import type { RegistrationType } from "@prisma/client";
 import prisma from "../../database/prisma.js";
 import { getRazorpay, getRazorpayKeyId, getRazorpayKeySecret } from "../../config/razorpay.js";
 import { sendApprovalEmail } from "../../config/mailer.js";
-import { MAIL_ROLE_LABEL, findApplicant, isBplExempt, logApplicationAction, type Applicant } from "./applicant.js";
+import { MAIL_ROLE_LABEL, findApplicant, isBplExempt, logApplicationAction, updateApplicantWhere, type Applicant } from "./applicant.js";
 import { issuePermanentId } from "./permanentId.service.js";
 
 /** An expected failure whose message is safe to show to the applicant. */
@@ -49,7 +49,9 @@ async function getRegistrationFeePaise(type: RegistrationType): Promise<number> 
 
 function assertPayable(applicant: Applicant | null): asserts applicant is Applicant {
   if (!applicant) throw new PaymentError(404, "Application not found.");
-  if (applicant.permanentId || applicant.isPaid) throw new PaymentError(409, "Your registration fee is already paid and your ID has been issued.");
+  // An imported player may already hold an ID from the import, but still owes the fee until isPaid.
+  const alreadySettled = applicant.isPaid || (applicant.permanentId && !applicant.isImported);
+  if (alreadySettled) throw new PaymentError(409, "Your registration fee is already paid and your ID has been issued.");
   if (applicant.status !== "APPROVED") throw new PaymentError(409, "Your application must be approved before you can pay the registration fee.");
   if (isBplExempt(applicant)) throw new PaymentError(409, "BPL registrations are exempt from the registration fee.");
 }
@@ -144,7 +146,16 @@ export async function settleCapturedPayment(captured: CapturedPayment): Promise<
 
     // Re-read: another transaction may have issued the ID after our first read.
     const current = await findApplicant(tx, applicant.type, applicant.id);
-    if (current?.permanentId) return { outcome: "ALREADY_ISSUED", permanentId: current.permanentId };
+    if (current?.permanentId) {
+      // An imported player whose import already issued an ID: this payment activates the membership.
+      if (current.isImported && !current.isPaid) {
+        const validUntil = new Date();
+        validUntil.setFullYear(validUntil.getFullYear() + 1);
+        const activated = await updateApplicantWhere(tx, current.type, { id: current.id, isPaid: false }, { isPaid: true, validUntil });
+        if (activated) await logApplicationAction(tx, current, "MEMBERSHIP_ACTIVATED", `${current.permanentId} (imported player paid the fee)`);
+      }
+      return { outcome: "ALREADY_ISSUED", permanentId: current.permanentId };
+    }
 
     if (newlyCaptured) {
       console.error(`[Payments] Order ${captured.orderId} was paid but ${applicant.tempId} is ${applicant.status}; needs manual review/refund.`);
@@ -188,6 +199,8 @@ async function sendIdIssuedEmail(applicant: Applicant, permanentId: string) {
 export interface CheckoutResult {
   status: "ISSUED" | "PENDING";
   permanentId?: string;
+  /** True when this payment issued a new Player ID (the player then logs in again with it) */
+  newId?: boolean;
 }
 
 /**
@@ -244,7 +257,7 @@ export async function verifyCheckoutPayment(
   switch (result.outcome) {
     case "ISSUED":
     case "ALREADY_ISSUED":
-      return { status: "ISSUED", permanentId: result.permanentId };
+      return { status: "ISSUED", permanentId: result.permanentId, newId: result.outcome === "ISSUED" };
     case "AMOUNT_MISMATCH":
       throw new PaymentError(409, "The payment amount does not match the order. Please contact the TNJA office.");
     case "NOT_ELIGIBLE":

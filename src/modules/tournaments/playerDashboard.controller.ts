@@ -74,6 +74,7 @@ export const getPlayerDashboard = async (req: Request, res: Response) => {
       select: {
         id: true, fullName: true, profilePhoto: true, status: true, permanentId: true, tempId: true,
         validUntil: true, isPaid: true, isBPL: true, gender: true, dob: true, weight: true,
+        isImported: true, profileCompletedAt: true,
         coach: { select: { id: true } },
       },
     });
@@ -140,13 +141,21 @@ export const getPlayerDashboard = async (req: Request, res: Response) => {
     const fee = settings?.playerFee ?? 500;
     const now = new Date();
     const needsPayment = player.status === "APPROVED" && !player.permanentId && !player.isPaid && !player.isBPL;
-    const membershipState = player.permanentId
+    // Imported players complete their profile, then pay, even when the import already gave them a Player ID.
+    const importedState = !player.isImported || player.status !== "APPROVED"
+      ? null
+      : !player.profileCompletedAt
+        ? "PROFILE_INCOMPLETE"
+        : !player.isPaid && !player.isBPL
+          ? "PAYMENT_DUE"
+          : null;
+    const membershipState = importedState ?? (player.permanentId
       ? player.validUntil && player.validUntil < now ? "EXPIRED" : "ACTIVE"
       : player.status !== "APPROVED"
         ? "UNDER_REVIEW"
         : needsPayment
           ? "PAYMENT_DUE"
-          : "AWAITING_ID"; // paid (or BPL-exempt) and the ID is still being issued
+          : "AWAITING_ID"); // paid (or BPL-exempt) and the ID is still being issued
 
     // ── Category: the latest live registration, else what their age and weight point to ──
     const latest = registrations.find((r) => r.status !== "REJECTED");
@@ -195,7 +204,7 @@ export const getPlayerDashboard = async (req: Request, res: Response) => {
         category,
         hasCoach: !!player.coach,
       },
-      membership: { state: membershipState, fee, isBPL: player.isBPL },
+      membership: { state: membershipState, fee, isBPL: player.isBPL, imported: player.isImported },
       stats,
       points,
       recentActivity: activity.slice(0, 5),

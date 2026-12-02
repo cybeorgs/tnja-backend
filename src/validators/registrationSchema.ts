@@ -30,8 +30,16 @@ export const studentRegistrationSchema = z.object({
   nationality: z.string().min(1),
   annualIncome: z.number(),
   isBPL: z.boolean(),
+  /** Organization (club): optional */
   clubId: z.string().optional().or(z.literal("")),
-  coachId: z.string().optional().or(z.literal("")),
+  /** Current coach: a registered coach, required */
+  coachId: z.string({ message: "Please select your current coach" }).uuid("Please select your current coach"),
+  /** The coach who first trained the player, by name: required */
+  rootCoach: z.string({ message: "Please enter your root coach's name" }).trim().min(2, "Please enter your root coach's name").max(100),
+  /** Who the player plays for: a district or a unit */
+  representing: z.enum(["DISTRICT", "UNIT"], { message: "Please choose whether you represent a district or a unit" }),
+  representingDistrictId: z.string().optional().or(z.literal("")),
+  representingUnit: z.string().trim().max(100).optional().or(z.literal("")),
   institutionType: z.enum(["SCHOOL", "COLLEGE", "DIPLOMA"]).optional().default("SCHOOL"),
   schoolName: z.string().min(1),
   grade: z.string().min(1),
@@ -45,6 +53,12 @@ export const studentRegistrationSchema = z.object({
       message: "BPL proof image is required when BPL is selected",
       path: ["bplProof"],
     });
+  }
+  if (data.representing === "DISTRICT" && !z.string().uuid().safeParse(data.representingDistrictId).success) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Please select the district you represent", path: ["representingDistrictId"] });
+  }
+  if (data.representing === "UNIT" && (data.representingUnit ?? "").length < 2) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Please enter the unit you represent", path: ["representingUnit"] });
   }
 });
 

@@ -12,6 +12,7 @@ import { sendEventRegistrationEmail, sendNewTournamentAnnouncement } from "../..
 import { resolveMapLink } from "../../helpers/mapLink.helper.js";
 import { findOfficial } from "../../helpers/official.helper.js";
 import { awardTournamentPoints, awardPlayerTournamentPoints } from "../points/points.service.js";
+import { startCredentialsJob } from "../onboarding/importedCredentials.service.js";
 import { eligibleAgeGroups, findAgeGroup, normalizeCategoryInput, ownAgeGroup, resolveAgeGroup, tournamentAgeGroups, weightCategoryFor, weightClasses, yearInIndia } from "./categories.js";
 
 // Age groups and weight classes live in ./categories.ts (ported from the standalone tournament app):
@@ -2963,6 +2964,7 @@ async function findOrCreateStudentByAadhaar(input: {
         aadhaarNumber: input.aadhaarNumber,
         password: hashedPassword,
         status: "APPROVED", // Auto-approved from admin-side creation
+        isImported: true, // completes their profile and pays before using the dashboard; credentials are emailed
         pincode: "000000",
         bloodGroup: input.bloodGroup || "UNKNOWN",
         address: "Unknown",
@@ -2980,6 +2982,8 @@ async function findOrCreateStudentByAadhaar(input: {
         coachId: input.coachId || null,
       },
     });
+    // Email the new player their own username and password (in the background; a running job picks them up).
+    startCredentialsJob();
     return { student };
   } catch (e) {
     return { error: `Failed to create player: ${e instanceof Error ? e.message : String(e)}` };
@@ -3703,8 +3707,8 @@ export const downloadTournamentReport = async (req: Request, res: Response) => {
 // Matches each row to a player registered in this tournament, in this order:
 //   1. the full 12-digit Aadhaar number;
 //   2. this site's Student ID;
-//   3. full name + date of birth (sheets from the separate tournament app carry their own IDs);
-//   4. date of birth + phone (players whose name was corrected here after the sheet was made).
+//   3. full name + mobile number + date of birth, all three together (sheets from the separate
+//      tournament app carry their own IDs).
 // A masked Aadhaar ("XXXX XXXX 1234") must agree with the player's stored number, and a row that
 // fits more than one player is skipped. Only a father's name the player does not have yet is filled in. Nothing else is read from the
 // sheet or changed: no players or entries are created, and names, weights and categories stay as
@@ -3770,13 +3774,13 @@ export const importFatherNames = async (req: Request, res: Response) => {
         if (!player && day) {
           // A birth date saved at Indian midnight is the previous day in UTC, so either reading counts.
           const sameDay = uniquePlayers.filter((pl) => pl.dob && (dayKey(pl.dob) === day || dayKey(new Date(pl.dob.getTime() + 5.5 * 3600e3)) === day) && aadhaarFits(pl, masked));
-          let found = fullName ? sameDay.filter((pl) => nameKey(pl.fullName) === nameKey(fullName)) : [];
-          if (found.length > 1) found = found.filter((pl) => hasPhone(pl, phone));
-          if (!found.length && phone) found = sameDay.filter((pl) => hasPhone(pl, phone));
+          const found = fullName && phone
+            ? sameDay.filter((pl) => nameKey(pl.fullName) === nameKey(fullName) && hasPhone(pl, phone))
+            : [];
           if (found.length > 1) { errors.push({ row: rowNum, error: `${who}: matches more than one player; skipped` }); continue; }
           player = found[0];
         }
-        if (!player) { errors.push({ row: rowNum, error: `${who}: no matching player in this tournament (by Student ID, name + date of birth, or date of birth + phone)` }); continue; }
+        if (!player) { errors.push({ row: rowNum, error: `${who}: no player in this tournament with the same name, mobile number and date of birth` }); continue; }
         if (!aadhaarFits(player, masked)) {
           errors.push({ row: rowNum, error: `${who}: Aadhaar ending ${masked} does not match the player found; skipped` });
           continue;

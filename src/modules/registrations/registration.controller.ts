@@ -50,16 +50,22 @@ export const registerStudent = async (req: Request, res: Response) => {
       (validatedData as any).clubId = null;
     }
 
-    if (validatedData.coachId) {
-      const coach = await prisma.coachReferee.findUnique({
-        where: { id: validatedData.coachId }
-      });
-      if (!coach) {
-        return res.status(400).json({ error: "The selected Coach does not exist." });
-      }
-    } else {
-      (validatedData as any).coachId = null;
+    // Current coach: required, a registered (approved) coach
+    const coach = await prisma.coachReferee.findUnique({ where: { id: validatedData.coachId }, select: { status: true } });
+    if (!coach || coach.status !== "APPROVED") {
+      return res.status(400).json({ error: "The selected current coach does not exist." });
     }
+
+    // Representing: a district (null when it's their home district) or a unit
+    const { representing, representingDistrictId, representingUnit, ...studentData } = validatedData;
+    if (representing === "DISTRICT" && representingDistrictId !== validatedData.districtId) {
+      const repDistrict = await prisma.district.findUnique({ where: { id: representingDistrictId! }, select: { id: true } });
+      if (!repDistrict) return res.status(400).json({ error: "The selected representing district does not exist." });
+    }
+    const represents = {
+      representingDistrictId: representing === "DISTRICT" && representingDistrictId !== validatedData.districtId ? representingDistrictId! : null,
+      representingUnit: representing === "UNIT" ? representingUnit!.trim() : null,
+    };
 
     // Check if email or mobile or aadhaar exists
     const existing = await prisma.student.findFirst({
@@ -76,7 +82,7 @@ export const registerStudent = async (req: Request, res: Response) => {
       return res.status(400).json({ error: "Student with this email, mobile or Aadhaar already exists" });
     }
 
-    if (!validatedData.fatherName) (validatedData as any).fatherName = null;
+    if (!studentData.fatherName) (studentData as any).fatherName = null;
 
     const tempId = generateTempId("TEMP-STU");
     const rawPassword = generatePassword();
@@ -84,7 +90,8 @@ export const registerStudent = async (req: Request, res: Response) => {
 
     const student = await prisma.student.create({
       data: {
-        ...validatedData,
+        ...studentData,
+        ...represents,
         tempId,
         password: hashedPassword,
         status: "PENDING"

@@ -43,13 +43,13 @@ async function start(aadhaar = AADHAAR) {
   return r;
 }
 
-const xml = (lastFour: string) => `<OfflinePaperlessKyc><UidData uid="xxxxxxxx${lastFour}"><Poi name="Test Person" gender="M" dob="01-01-2000"/></UidData></OfflinePaperlessKyc>`;
+const xml = (lastFour: string, poa = "") => `<OfflinePaperlessKyc><UidData uid="xxxxxxxx${lastFour}"><Poi name="Test Person" gender="M" dob="01-01-2000"/>${poa}</UidData></OfflinePaperlessKyc>`;
 /** A fake Sandbox whose session has the given status and whose Aadhaar document ends in `lastFour`. */
-const sandbox = (status: string, { lastFour = "0123", docDelayMs = 0 } = {}) => ({ path }: { path: string }): Reply =>
+const sandbox = (status: string, { lastFour = "0123", docDelayMs = 0, poa = "" } = {}) => ({ path }: { path: string }): Reply =>
   path === "/authenticate" ? authOk()
   : path.endsWith("/status") ? { status: 200, body: { data: { status } } }
   : path.endsWith("/documents/aadhaar") ? { status: 200, delayMs: docDelayMs, body: { data: { files: [{ url: "http://files.mock.invalid/aadhaar.xml?sig=SIGNED", metadata: { type: "xml" } }] } } }
-  : path === "/aadhaar.xml" ? { status: 200, text: xml(lastFour) }
+  : path === "/aadhaar.xml" ? { status: 200, text: xml(lastFour, poa) }
   : path.endsWith("/sessions/init") ? { status: 200, body: { data: { session_id: "sess-started", authorization_url: "https://digilocker.mock.invalid/x" } } }
   : { status: 404, body: {} };
 
@@ -73,6 +73,22 @@ test("successful verification = status + documents + file download", async () =>
   const r = await check("sess-ok");
   assert.equal(r.body.status, "verified");
   assert.deepEqual([count(/\/status/), count(/documents\/aadhaar/), count(/aadhaar\.xml/)], [1, 1, 1]);
+});
+
+test("the verified result carries the Aadhaar address (for 'Address as per Aadhaar'); none when the XML has no Poa", async () => {
+  advance(60_000);
+  useRoutes(sandbox("succeeded", {
+    poa: `<Poa house="104/99" street="Sarvamaniya South Street" lm="" loc="Tholuthalangudi" vtc="Therizhandur" po="Komal" subdist="Kuthalam" dist="Mayiladuthurai" state="Tamil Nadu" pc="609805" country="India"/>`,
+  }));
+  const r = await check("sess-address");
+  assert.equal(r.body.status, "verified");
+  assert.deepEqual(r.body.aadhaarDetails.address, {
+    house: "104/99", street: "Sarvamaniya South Street", landmark: null, locality: "Tholuthalangudi", vtc: "Therizhandur",
+    postOffice: "Komal", subDistrict: "Kuthalam", district: "Mayiladuthurai", state: "Tamil Nadu", pincode: "609805",
+  });
+  advance(60_000);
+  useRoutes(sandbox("succeeded"));
+  assert.equal((await check("sess-no-address")).body.aadhaarDetails.address, null);
 });
 
 test("F4: re-checking a verified session makes no Sandbox calls and returns the same result", async () => {

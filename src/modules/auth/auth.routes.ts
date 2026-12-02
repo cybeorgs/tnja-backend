@@ -15,7 +15,7 @@ router.post("/forgot-password", limits.forgotPassword, forgotPassword);
 router.post("/reset-password", resetPassword);
 router.post("/track-status", limits.trackStatus, trackStatus);
 
-// Paid providers (Sandbox KYC, Twilio SMS) and email: rate limited per IP, per target and per day.
+// Paid providers (Sandbox KYC, SMS gateway) and email: rate limited per IP, per target and per day.
 router.post("/aadhaar/digilocker/start", limits.aadhaarStart, startAadhaarDigilocker);
 router.post("/aadhaar/digilocker/check", limits.aadhaarCheck, checkAadhaarDigilocker);
 router.post("/email-otp/send", limits.emailOtpSend, sendEmailOtp);

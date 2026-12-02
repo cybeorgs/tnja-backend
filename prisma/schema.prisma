@@ -141,10 +141,31 @@ model Student {
   height                String?
   weight                String?
   belt                  String?
+  /// Current coach (registered coach)
   coachId               String?
+  /// The coach who first trained the player, by name (may not be registered on TNJA)
+  rootCoach             String?
   /// District the player represents in tournaments when it differs from where they live
   /// (null = their home district). A tournament entry can still override it at weigh-in.
   representingDistrictId String?
+  /// A unit (e.g. a department or institution team) the player represents instead of a district
+  representingUnit      String?
+  /// Created by an import (tournament player import, admin Excel import, admin "Create New Player"), not self-registered.
+  /// An imported player completes their profile, verifies Aadhaar and pays the membership fee before using the dashboard.
+  isImported            Boolean                  @default(false)
+  /// When their own login credentials were emailed (null = not yet sent)
+  credentialsSentAt     DateTime?
+  /// When an imported player reviewed and completed their profile
+  profileCompletedAt    DateTime?
+  /// When the Aadhaar on the record was verified through DigiLocker
+  aadhaarVerifiedAt     DateTime?
+  /// Number to call in an emergency (a parent or guardian); must differ from mobileNumber
+  emergencyMobileNumber String?
+  /// Where the player lives, as one line, when it differs from the Aadhaar address (address/city/addressPincode); null = same
+  residentialAddress    String?
+  /// The address parts as entered: { aadhaar: {house, street, landmark, locality, city, pincode, state},
+  /// residentialSameAsAadhaar, residential: {house, street, locality, city, pincode, district} | null }
+  addressDetails        Json?
   createdAt             DateTime                 @default(now())
   updatedAt             DateTime                 @updatedAt
   club                  Club?                    @relation(fields: [clubId], references: [id])

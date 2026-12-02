@@ -17,8 +17,8 @@ function memberTokenPayload(member: { id: string; role: string; districtId: stri
   return payload;
 }
 import { sendResetPasswordEmail, sendEmailVerificationOtp } from "../../config/mailer.js";
-import { type OtpChannel, isValidEmailFormat, isValidMobileFormat, findEmailConflict, createEmailOtp, checkEmailOtp, createMobileOtpSession, isMobileOtpSessionValid, createVerifiedToken } from "../../helpers/otpVerification.helper.js";
-import { isTwilioConfigured, startMobileVerification, checkMobileVerification } from "../../config/twilio.js";
+import { type OtpChannel, isValidEmailFormat, isValidMobileFormat, findEmailConflict, createOtp, checkOtp, createVerifiedToken } from "../../helpers/otpVerification.helper.js";
+import { isSmsConfigured, sendOtpSms } from "../../config/sms.js";
 import { isSandboxConfigured, initDigilockerSession, getDigilockerSessionStatus, fetchDigilockerAadhaar, SandboxError, sendAadhaarNotConfigured } from "../../config/sandbox.js";
 import { isValidAadhaarFormat, findAadhaarConflict, createDigilockerSessionToken, readDigilockerSessionToken, createAadhaarVerifiedToken } from "../../helpers/aadhaar.helper.js";
 
@@ -690,7 +690,8 @@ async function runDigilockerCheck(sessionId: string, aadhaarNumber: string): Pro
         status: "verified",
         message: "Aadhaar verified successfully.",
         aadhaarVerificationToken: createAadhaarVerifiedToken(aadhaarNumber, details.name),
-        aadhaarDetails: { name: details.name, gender: details.gender, dateOfBirth: details.dateOfBirth },
+        // The address lets a logged-in player's form fill "Address as per Aadhaar" (it's the verifier's own Aadhaar).
+        aadhaarDetails: { name: details.name, gender: details.gender, dateOfBirth: details.dateOfBirth, address: details.address },
       },
     };
   } catch (error) {
@@ -751,7 +752,7 @@ export const checkAadhaarDigilocker = async (req: Request, res: Response) => {
   return res.status(outcome.httpStatus).json(outcome.body);
 };
 
-// ── OTP Verification: email (our own OTP), mobile (Twilio Verify) ────────────
+// ── OTP Verification: our own OTP, delivered by email or by SMS (Dreams Technology) ──
 const OTP_COOLDOWN_MS = 30 * 1000;
 const lastOtpAt = new Map<string, number>();
 
@@ -766,11 +767,11 @@ const otpChannels = {
     findConflict: findEmailConflict,
     isConfigured: () => true,
     start: async (email: string) => {
-      const { otp, token } = createEmailOtp(email);
+      const { otp, token } = createOtp("email", email);
       await sendEmailVerificationOtp({ toEmail: email, otp });
       return token;
     },
-    check: async (email: string, otp: string, otpToken: unknown) => checkEmailOtp(otpToken, email, otp),
+    check: async (email: string, otp: string, otpToken: unknown) => checkOtp("email", otpToken, email, otp),
     sentMessage: "OTP sent to your email.",
     failedMessage: "Failed to send OTP email. Please try again later.",
     verifiedMessage: "Email verified successfully.",
@@ -779,15 +780,13 @@ const otpChannels = {
     isValid: isValidMobileFormat,
     invalidMessage: "Please enter a valid 10-digit mobile number.",
     findConflict: async () => null, // each registration rejects a mobile already used in its own role
-    isConfigured: isTwilioConfigured,
+    isConfigured: isSmsConfigured,
     start: async (mobile: string) => {
-      await startMobileVerification(mobile);
-      return createMobileOtpSession(mobile);
+      const { otp, token } = createOtp("mobile", mobile);
+      await sendOtpSms(mobile, otp);
+      return token;
     },
-    check: async (mobile: string, otp: string, otpToken: unknown) => {
-      if (!isMobileOtpSessionValid(otpToken, mobile)) return "OTP has expired. Please click Resend OTP.";
-      return checkMobileVerification(mobile, otp);
-    },
+    check: async (mobile: string, otp: string, otpToken: unknown) => checkOtp("mobile", otpToken, mobile, otp),
     sentMessage: "OTP sent to your mobile by SMS.",
     // Most failures are on the provider side, so don't blame the user's number.
     failedMessage: "Couldn't send the OTP right now. Please try again in a few minutes.",

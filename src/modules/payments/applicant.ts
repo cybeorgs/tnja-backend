@@ -20,9 +20,12 @@ export interface Applicant {
   email: string;
   displayName: string;
   districtId: string | null;
+  /** An imported player (only players can be): pays the fee even if the import already issued an ID */
+  isImported: boolean;
 }
 
 interface ApplicantRow {
+  isImported?: boolean;
   id: string;
   tempId: string | null;
   permanentId: string | null;
@@ -118,6 +121,7 @@ export async function findApplicant(db: Db, type: RegistrationType, id: string):
     email: row.email,
     displayName: row.fullName || row.name || "",
     districtId: row.districtId ?? null,
+    isImported: row.isImported ?? false,
   };
 }
 
